@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Interactive Voxel Cube</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: radial-gradient(ellipse at center, #0b3a63 0%, #072447 45%, #03122a 100%);
+    cursor: grab;
+  }
+  body:active { cursor: grabbing; }
+
+  #bg { position: fixed; inset: 0; z-index: 0; }
+
+  .scene {
+    position: fixed; inset: 0; z-index: 1;
+    display: flex; align-items: center; justify-content: center;
+    perspective: 1400px;
+  }
+
+  .float { animation: float 5s ease-in-out infinite; transform-style: preserve-3d; }
+  @keyframes float {
+    0%, 100% { transform: translateY(-15px); }
+    50%      { transform: translateY(15px); }
+  }
+
+  .cube {
+    position: relative; width: 0; height: 0;
+    transform-style: preserve-3d;
+  }
+
+  .voxel {
+    position: absolute;
+    width: var(--s); height: var(--s);
+    margin: calc(var(--s) / -2);
+    transform-style: preserve-3d;
+    transition: transform .35s cubic-bezier(.2,.8,.3,1.4);
+  }
+
+  .face {
+    position: absolute; inset: 0;
+    border: 1px solid rgba(160, 255, 255, .35);
+    backface-visibility: hidden;
+    transition: background .3s, box-shadow .3s;
+  }
+  .f-front  { transform: translateZ(calc(var(--s) / 2)); background: #2fb8d4; }
+  .f-back   { transform: rotateY(180deg) translateZ(calc(var(--s) / 2)); background: #1e7fa8; }
+  .f-right  { transform: rotateY(90deg) translateZ(calc(var(--s) / 2)); background: #2a8fc0; }
+  .f-left   { transform: rotateY(-90deg) translateZ(calc(var(--s) / 2)); background: #2493b5; }
+  .f-top    { transform: rotateX(90deg) translateZ(calc(var(--s) / 2)); background: #5fe3ef; }
+  .f-bottom { transform: rotateX(-90deg) translateZ(calc(var(--s) / 2)); background: #135f86; }
+
+  .voxel.glow .face {
+    background: #d9ffff;
+    box-shadow: 0 0 25px 6px rgba(120, 255, 255, .9), inset 0 0 18px #fff;
+    animation: pulse 2.4s ease-in-out infinite;
+    animation-delay: var(--d);
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50%      { opacity: .65; }
+  }
+
+  .voxel.hot .face {
+    background: #ffffff;
+    box-shadow: 0 0 35px 10px rgba(0, 255, 255, 1);
+  }
+
+  .hint {
+    position: fixed; bottom: 24px; width: 100%; text-align: center; z-index: 2;
+    color: rgba(150, 230, 255, .6); font: 14px/1.4 system-ui, sans-serif;
+    letter-spacing: 2px; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="bg"></canvas>
+
+<div class="scene">
+  <div class="float">
+    <div class="cube" id="cube"></div>
+  </div>
+</div>
+
+<div class="hint">MOVE MOUSE · HOVER CUBES · CLICK TO PULSE · DRAG TO SPIN</div>
+
+<script>
+/* ---------- Build the voxel cube ---------- */
+const N = 5;                                   // 5x5x5 grid
+const S = Math.min(innerWidth, innerHeight) / 12;
+const cube = document.getElementById('cube');
+cube.style.setProperty('--s', S + 'px');
+
+const voxels = [];
+const faces = ['front','back','right','left','top','bottom'];
+const half = (N - 1) / 2;
+
+for (let x = 0; x < N; x++)
+  for (let y = 0; y < N; y++)
+    for (let z = 0; z < N; z++) {
+      // Only surface voxels (performance)
+      if (x && y && z && x < N-1 && y < N-1 && z < N-1) continue;
+      const v = document.createElement('div');
+      v.className = 'voxel';
+      const px = (x - half) * S, py = (y - half) * S, pz = (z - half) * S;
+      v.dataset.base = `translate3d(${px}px,${py}px,${pz}px)`;
+      v.dataset.dir = JSON.stringify([x - half, y - half, z - half]);
+      v.style.transform = v.dataset.base;
+      v.style.setProperty('--d', (Math.random() * 2.4) + 's');
+      faces.forEach(f => {
+        const el = document.createElement('div');
+        el.className = 'face f-' + f;
+        v.appendChild(el);
+      });
+      if (Math.random() < 0.12) v.classList.add('glow');
+      cube.appendChild(v);
+      voxels.push(v);
+    }
+
+/* Randomly move the glowing cells around */
+setInterval(() => {
+  const v = voxels[Math.floor(Math.random() * voxels.length)];
+  v.classList.toggle('glow');
+}, 400);
+
+/* ---------- Hover: voxel pops outward ---------- */
+voxels.forEach(v => {
+  const [dx, dy, dz] = JSON.parse(v.dataset.dir);
+  const len = Math.hypot(dx, dy, dz) || 1;
+  const push = S * 0.45;
+  v.addEventListener('mouseenter', () => {
+    v.classList.add('hot');
+    v.style.transform = v.dataset.base +
+      ` translate3d(${dx/len*push}px,${dy/len*push}px,${dz/len*push}px)`;
+  });
+  v.addEventListener('mouseleave', () => {
+    v.classList.remove('hot');
+    v.style.transform = v.dataset.base;
+  });
+});
+
+/* ---------- Click: explode / pulse ---------- */
+document.addEventListener('click', () => {
+  voxels.forEach((v, i) => {
+    const [dx, dy, dz] = JSON.parse(v.dataset.dir);
+    const k = S * 0.6;
+    setTimeout(() => {
+      v.style.transform = v.dataset.base + ` translate3d(${dx*k}px,${dy*k}px,${dz*k}px)`;
+      setTimeout(() => v.style.transform = v.dataset.base, 450);
+    }, i * 2);
+  });
+});
+
+/* ---------- Mouse-driven rotation (with inertia + drag) ---------- */
+let rx = -25, ry = 45, trx = -25, try_ = 45, auto = 0;
+let dragging = false, lx = 0, ly = 0, dragX = 0, dragY = 0;
+
+addEventListener('mousemove', e => {
+  const nx = e.clientX / innerWidth - 0.5;
+  const ny = e.clientY / innerHeight - 0.5;
+  if (dragging) {
+    dragY += (e.clientX - lx) * 0.4;
+    dragX -= (e.clientY - ly) * 0.4;
+    lx = e.clientX; ly = e.clientY;
+  }
+  trx = -25 - ny * 50 + dragX;
+  try_ = 45 + nx * 70 + dragY;
+  mouse.x = e.clientX; mouse.y = e.clientY;
+});
+addEventListener('mousedown', e => { dragging = true; lx = e.clientX; ly = e.clientY; });
+addEventListener('mouseup', () => dragging = false);
+
+/* Touch support */
+addEventListener('touchmove', e => {
+  const t = e.touches[0];
+  trx = -25 - (t.clientY / innerHeight - 0.5) * 60;
+  try_ = 45 + (t.clientX / innerWidth - 0.5) * 120;
+}, { passive: true });
+
+function spin() {
+  auto += 0.08;
+  rx += (trx - rx) * 0.06;
+  ry += (try_ - ry) * 0.06;
+  cube.style.transform = `rotateX(${rx}deg) rotateY(${ry + auto}deg)`;
+  requestAnimationFrame(spin);
+}
+spin();
+
+/* ---------- Background: light streaks + particles ---------- */
+const c = document.getElementById('bg'), ctx = c.getContext('2d');
+const mouse = { x: innerWidth / 2, y: innerHeight / 2 };
+let W, H;
+function resize() { W = c.width = innerWidth; H = c.height = innerHeight; }
+resize(); addEventListener('resize', resize);
+
+const particles = Array.from({ length: 140 }, () => ({
+  x: Math.random() * innerWidth, y: Math.random() * innerHeight,
+  r: Math.random() * 1.8 + .3, vy: -(Math.random() * .4 + .1), a: Math.random()
+}));
+const streaks = Array.from({ length: 40 }, () => newStreak());
+function newStreak() {
+  const ang = Math.random() * Math.PI * 2;
+  return { ang, d: Math.random() * 100 + 120, len: Math.random() * 120 + 40,
+           sp: Math.random() * 1.5 + .5, a: Math.random() * .6 + .2 };
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  const cx = W / 2 + (mouse.x - W / 2) * 0.03;
+  const cy = H / 2 + (mouse.y - H / 2) * 0.03;
+
+  // central glow
+  const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.min(W, H) * .45);
+  g.addColorStop(0, 'rgba(60,220,255,.25)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+  // radial light streaks
+  streaks.forEach((s, i) => {
+    s.d += s.sp;
+    const x1 = cx + Math.cos(s.ang) * s.d, y1 = cy + Math.sin(s.ang) * s.d;
+    const x2 = cx + Math.cos(s.ang) * (s.d + s.len), y2 = cy + Math.sin(s.ang) * (s.d + s.len);
+    const lg = ctx.createLinearGradient(x1, y1, x2, y2);
+    lg.addColorStop(0, `rgba(100,240,255,${s.a})`);
+    lg.addColorStop(1, 'rgba(100,240,255,0)');
+    ctx.strokeStyle = lg; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    if (s.d > Math.max(W, H)) streaks[i] = newStreak();
+  });
+
+  // floating particles (repelled by mouse)
+  particles.forEach(p => {
+    p.y += p.vy;
+    const dx = p.x - mouse.x, dy = p.y - mouse.y, dist = Math.hypot(dx, dy);
+    if (dist < 120) { p.x += dx / dist * 2; p.y += dy / dist * 2; }
+    if (p.y < -5) { p.y = H + 5; p.x = Math.random() * W; }
+    p.a += .02;
+    ctx.fillStyle = `rgba(160,250,255,${.4 + Math.sin(p.a) * .4})`;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+  });
+
+  requestAnimationFrame(draw);
+}
+draw();
+</script>
+</body>
+</html>
